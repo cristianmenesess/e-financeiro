@@ -18,6 +18,9 @@ public record RequisicaoCategoria(
         String icone,
 
         @NotBlank(message = "A cor é obrigatória")
-        String tom
+        String tom,
+
+        // Subcategoria: id da categoria mãe (do mesmo tipo e de primeiro nível); nulo = primeiro nível
+        Long categoriaPaiId
 )
 {}

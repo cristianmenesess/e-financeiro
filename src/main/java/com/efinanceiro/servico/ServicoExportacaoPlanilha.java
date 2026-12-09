@@ -61,7 +61,11 @@ public class ServicoExportacaoPlanilha {
         List<Transacao> transacoes = repositorioTransacao.findByUsuarioId(usuario.getId(),
                 Pageable.unpaged(Sort.by(Sort.Order.asc("dataTransacao"), Sort.Order.asc("id")))).getContent();
 
-        String linhas = transacoes.stream().map(this::paraLinha).collect(Collectors.joining());
+        // Transferência não cabe no modelo da planilha (sem categoria, com conta de destino): fica de fora
+        String linhas = transacoes.stream()
+                .filter(transacao -> transacao.getTipo() != TipoTransacao.TRANSFERENCIA)
+                .map(this::paraLinha)
+                .collect(Collectors.joining());
         return (BOM + cabecalho() + linhas).getBytes(StandardCharsets.UTF_8);
     }
 

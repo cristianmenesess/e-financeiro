@@ -126,4 +126,27 @@ class PosseDeRecursosTeste extends TesteIntegracao {
         mockMvc.perform(comToken(get("/api/transacoes/resumo"), token))
                 .andExpect(jsonPath("$.saldo").value(100.00));
     }
+
+    @Test
+    void excluirContaTemLimiteDeTentativasDeSenha() throws Exception {
+        String token = cadastrarUsuario();
+
+        String nova = mockMvc.perform(comToken(post("/api/contas"), token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nome\": \"Empresa\", \"corFundo\": \"#FFFFFF\", \"corTexto\": \"#000000\"}"))
+                .andReturn().getResponse().getContentAsString();
+        Long contaEmpresa = ((Number) JsonPath.read(nova, "$.id")).longValue();
+
+        for (int i = 0; i < 5; i++) {
+            mockMvc.perform(comToken(delete("/api/contas/" + contaEmpresa), token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"senha\": \"chute-%d\"}".formatted(i)))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        mockMvc.perform(comToken(delete("/api/contas/" + contaEmpresa), token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"senha\": \"%s\"}".formatted(SENHA_PADRAO)))
+                .andExpect(status().isTooManyRequests());
+    }
 }

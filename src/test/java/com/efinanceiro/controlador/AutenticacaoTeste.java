@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.ResourceAccessException;
 
+import java.util.concurrent.ThreadLocalRandom;
+
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
@@ -169,5 +171,50 @@ class AutenticacaoTeste extends TesteIntegracao {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.fotoUrl").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.token").exists());
+    }
+
+    @Test
+    void chuteDistribuidoNaSenhaNaoTrancaQuemEntraDeUmIpConhecido() throws Exception {
+        String email = emailUnico();
+        String ipDoDono = "172.20." + ThreadLocalRandom.current().nextInt(256) + ".9";
+        cadastrarUsuario(email);
+
+        mockMvc.perform(post("/api/autenticacao/login").with(ip(ipDoDono))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\": \"%s\", \"senha\": \"%s\"}".formatted(email, SENHA_PADRAO)))
+                .andExpect(status().isOk());
+
+        for (int i = 0; i < 10; i++) {
+            mockMvc.perform(post("/api/autenticacao/login").with(ipAleatorio())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\": \"%s\", \"senha\": \"chute-%d\"}".formatted(email, i)))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        mockMvc.perform(post("/api/autenticacao/login").with(ip(ipDoDono))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\": \"%s\", \"senha\": \"%s\"}".formatted(email, SENHA_PADRAO)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void cincoErrosDoMesmoIpBloqueiamSoEsseIp() throws Exception {
+        String email = emailUnico();
+        String ipDoChute = "172.21." + ThreadLocalRandom.current().nextInt(256) + ".9";
+        cadastrarUsuario(email);
+
+        for (int i = 0; i < 5; i++) {
+            mockMvc.perform(post("/api/autenticacao/login").with(ip(ipDoChute))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\": \"%s\", \"senha\": \"chute-%d\"}".formatted(email, i)))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        mockMvc.perform(post("/api/autenticacao/login").with(ip(ipDoChute))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\": \"%s\", \"senha\": \"%s\"}".formatted(email, SENHA_PADRAO)))
+                .andExpect(status().isTooManyRequests());
+
+        login(email, SENHA_PADRAO);
     }
 }

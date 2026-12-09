@@ -41,6 +41,11 @@ public class Categoria {
     @Column(nullable = false, length = 40)
     private String nome;
 
+    // Subcategoria (um nível só): aponta pra categoria mãe, do mesmo tipo
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "categoria_pai_id")
+    private Categoria categoriaPai;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 10)
     private TipoTransacao tipo;

@@ -114,4 +114,44 @@ class TransacaoTeste extends TesteIntegracao {
                     .andExpect(jsonPath("$.valor").value("O valor deve ter no máximo 10 dígitos inteiros e 2 casas decimais"));
         }
     }
+
+    @Test
+    void listaFiltraPorPeriodoECartaoESomaPorDia() throws Exception {
+        String token = cadastrarUsuario();
+        Long contaId = idContaPadrao(token);
+
+        String cartao = mockMvc.perform(comToken(post("/api/cartoes"), token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"nome": "Nubank", "corFundo": "#111111", "corTexto": "#FFFFFF", "diaFechamento": 3, "diaVencimento": 10}
+                                """))
+                .andReturn().getResponse().getContentAsString();
+        Long cartaoId = ((Number) JsonPath.read(cartao, "$.id")).longValue();
+
+        criarTransacao(token, contaId, "SAIDA", "10.00", "2026-02-10", null);
+        criarTransacao(token, contaId, "SAIDA", "20.00", "2026-03-05", null);
+        criarTransacao(token, contaId, "ENTRADA", "300.00", "2026-03-05", null);
+        criarTransacao(token, contaId, "SAIDA", "40.00", "2026-03-14", cartaoId); // vence 10/04
+
+        String marco = mockMvc.perform(comToken(get("/api/transacoes")
+                        .param("inicio", "2026-03-01").param("fim", "2026-03-31"), token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat((List<Number>) JsonPath.read(marco, "$[*].valor")).extracting(Number::doubleValue).containsExactlyInAnyOrder(20.0, 300.0);
+
+        mockMvc.perform(comToken(get("/api/transacoes").param("cartaoId", cartaoId.toString()), token))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].dataTransacao").value("2026-04-10"));
+
+        mockMvc.perform(comToken(get("/api/transacoes/totais-por-dia")
+                        .param("inicio", "2026-01-01").param("fim", "2026-04-30"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[1].data").value("2026-03-05"))
+                .andExpect(jsonPath("$[1].entradas").value(300.00))
+                .andExpect(jsonPath("$[1].saidas").value(20.00));
+
+        mockMvc.perform(comToken(get("/api/transacoes").param("inicio", "2026-03-31").param("fim", "2026-03-01"), token))
+                .andExpect(status().isBadRequest());
+    }
 }

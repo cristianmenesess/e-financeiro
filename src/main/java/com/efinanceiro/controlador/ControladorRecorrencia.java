@@ -4,6 +4,7 @@ import com.efinanceiro.dto.requisicao.RequisicaoRecorrencia;
 import com.efinanceiro.dto.resposta.RespostaRecorrencia;
 import com.efinanceiro.servico.ServicoRecorrencia;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -54,15 +56,19 @@ public class ControladorRecorrencia {
     }
 
     /**
-     * Exclui uma recorrência do usuário autenticado, junto com todas as parcelas dela.
+     * Exclui uma recorrência do usuário autenticado, junto com todas as parcelas dela. Com
+     * {@code aPartirDaParcela}, apaga só dessa parcela em diante ("esta e as próximas") e a
+     * recorrência continua com as anteriores.
      *
      * @param autenticacao Autenticação do usuário atual
      * @param id Id da recorrência
+     * @param aPartirDaParcela Primeira parcela a apagar (opcional; 1 ou ausente apaga tudo)
      * @return Resposta vazia com status 204
      */
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> excluirRecorrencia(Authentication autenticacao, @PathVariable Long id) {
-        servicoRecorrencia.excluirRecorrencia(autenticacao.getName(), id);
+    public ResponseEntity<Void> excluirRecorrencia(Authentication autenticacao, @PathVariable Long id,
+                                                   @RequestParam(required = false) @Min(value = 1, message = "A parcela deve ser no mínimo 1") Integer aPartirDaParcela) {
+        servicoRecorrencia.excluirRecorrencia(autenticacao.getName(), id, aPartirDaParcela);
         return ResponseEntity.noContent().build();
     }
 

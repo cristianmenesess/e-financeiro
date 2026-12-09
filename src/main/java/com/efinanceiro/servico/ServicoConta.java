@@ -10,6 +10,7 @@ import com.efinanceiro.repositorio.RepositorioConta;
 import com.efinanceiro.repositorio.RepositorioAssinatura;
 import com.efinanceiro.repositorio.RepositorioRecorrencia;
 import com.efinanceiro.repositorio.RepositorioTransacao;
+import com.efinanceiro.servico.ServicoLimiteRequisicoes.Regra;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,19 +27,22 @@ public class ServicoConta {
     private final RepositorioAssinatura repositorioAssinatura;
     private final BuscadorRecursosDoUsuario buscadorRecursosDoUsuario;
     private final PasswordEncoder codificadorDeSenha;
+    private final ServicoLimiteRequisicoes servicoLimiteRequisicoes;
 
     public ServicoConta(RepositorioConta repositorioConta,
                          RepositorioTransacao repositorioTransacao,
                          RepositorioRecorrencia repositorioRecorrencia,
                          RepositorioAssinatura repositorioAssinatura,
                          BuscadorRecursosDoUsuario buscadorRecursosDoUsuario,
-                         PasswordEncoder codificadorDeSenha) {
+                         PasswordEncoder codificadorDeSenha,
+                         ServicoLimiteRequisicoes servicoLimiteRequisicoes) {
         this.repositorioConta = repositorioConta;
         this.repositorioTransacao = repositorioTransacao;
         this.repositorioRecorrencia = repositorioRecorrencia;
         this.repositorioAssinatura = repositorioAssinatura;
         this.buscadorRecursosDoUsuario = buscadorRecursosDoUsuario;
         this.codificadorDeSenha = codificadorDeSenha;
+        this.servicoLimiteRequisicoes = servicoLimiteRequisicoes;
     }
 
     /**
@@ -109,6 +113,9 @@ public class ServicoConta {
     public void excluirConta(String emailUsuario, Long id, String senha) {
         Usuario usuario = buscadorRecursosDoUsuario.buscarUsuario(emailUsuario);
         Conta conta = buscadorRecursosDoUsuario.buscarConta(id, usuario.getId());
+
+        // Mesmo limite das outras confirmações de senha: sem ele, um token roubado testaria senhas à vontade por aqui
+        servicoLimiteRequisicoes.consumir(Regra.SENHA_ATUAL_POR_USUARIO, usuario.getId().toString());
 
         if (!codificadorDeSenha.matches(senha, usuario.getSenhaHash())) {
             throw new CredenciaisInvalidasException("Senha incorreta");

@@ -80,4 +80,12 @@ public interface RepositorioCategoria extends JpaRepository<Categoria, Long> {
     @Modifying(flushAutomatically = true)
     @Query("delete from Categoria c where c.usuario.id = :usuarioId")
     void deleteByUsuarioId(@Param("usuarioId") Long usuarioId);
+
+    /**
+     * Verifica se a categoria tem subcategorias.
+     *
+     * @param categoriaPaiId Id da categoria mãe
+     * @return true se alguma categoria aponta pra ela como mãe
+     */
+    boolean existsByCategoriaPaiId(Long categoriaPaiId);
 }

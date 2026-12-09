@@ -42,7 +42,11 @@ public record RequisicaoRecorrencia(
 
         LocalDate dataInicio,
 
-        // Só na edição: refazer só as parcelas futuras (padrão) ou todas
-        AlcanceEdicao alcance
+        // Só na edição: refazer só as parcelas futuras (padrão), todas, ou a partir de uma parcela
+        AlcanceEdicao alcance,
+
+        // Só com alcance A_PARTIR_DA_PARCELA: número da primeira parcela refeita
+        @Min(value = 1, message = "A parcela inicial deve ser no mínimo 1")
+        Integer parcelaInicial
 )
 {}

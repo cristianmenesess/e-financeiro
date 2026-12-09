@@ -13,6 +13,9 @@ import com.efinanceiro.repositorio.RepositorioCategoria;
 import com.efinanceiro.repositorio.RepositorioConta;
 import com.efinanceiro.repositorio.RepositorioAssinatura;
 import com.efinanceiro.repositorio.RepositorioRecorrencia;
+import com.efinanceiro.repositorio.RepositorioFaturaPaga;
+import com.efinanceiro.repositorio.RepositorioOrcamento;
+import com.efinanceiro.repositorio.RepositorioTag;
 import com.efinanceiro.repositorio.RepositorioTransacao;
 import com.efinanceiro.repositorio.RepositorioUsuario;
 import com.efinanceiro.seguranca.ServicoJwt;
@@ -38,6 +41,9 @@ public class ServicoPerfil {
 
     private final RepositorioUsuario repositorioUsuario;
     private final RepositorioTransacao repositorioTransacao;
+    private final RepositorioFaturaPaga repositorioFaturaPaga;
+    private final RepositorioOrcamento repositorioOrcamento;
+    private final RepositorioTag repositorioTag;
     private final RepositorioRecorrencia repositorioRecorrencia;
     private final RepositorioAssinatura repositorioAssinatura;
     private final RepositorioCartao repositorioCartao;
@@ -52,6 +58,9 @@ public class ServicoPerfil {
 
     public ServicoPerfil(RepositorioUsuario repositorioUsuario,
                           RepositorioTransacao repositorioTransacao,
+                          RepositorioFaturaPaga repositorioFaturaPaga,
+                          RepositorioOrcamento repositorioOrcamento,
+                          RepositorioTag repositorioTag,
                           RepositorioRecorrencia repositorioRecorrencia,
                           RepositorioAssinatura repositorioAssinatura,
                           RepositorioCartao repositorioCartao,
@@ -65,6 +74,9 @@ public class ServicoPerfil {
                           Clock relogio) {
         this.repositorioUsuario = repositorioUsuario;
         this.repositorioTransacao = repositorioTransacao;
+        this.repositorioFaturaPaga = repositorioFaturaPaga;
+        this.repositorioOrcamento = repositorioOrcamento;
+        this.repositorioTag = repositorioTag;
         this.repositorioRecorrencia = repositorioRecorrencia;
         this.repositorioAssinatura = repositorioAssinatura;
         this.repositorioCartao = repositorioCartao;
@@ -205,9 +217,12 @@ public class ServicoPerfil {
         boolean tinhaFoto = usuario.getFotoUrl() != null;
 
         // Ordem importa por causa das FKs: quem aponta pra alguém é apagado antes
+        repositorioFaturaPaga.deleteByUsuarioId(usuarioId);
         repositorioTransacao.deleteByUsuarioId(usuarioId);
         repositorioRecorrencia.deleteByUsuarioId(usuarioId);
         repositorioAssinatura.deleteByUsuarioId(usuarioId);
+        repositorioOrcamento.deleteByUsuarioId(usuarioId);
+        repositorioTag.deleteByUsuarioId(usuarioId);
         repositorioCategoria.deleteByUsuarioId(usuarioId);
         repositorioCartao.deleteByUsuarioId(usuarioId);
         repositorioConta.deleteByUsuarioId(usuarioId);

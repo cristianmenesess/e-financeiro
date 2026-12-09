@@ -24,17 +24,21 @@ O desenvolvimento priorizou práticas de mercado, como o uso rigoroso de DTOs pa
 ## Funcionalidades
 
 - **Autenticação:** Cadastro de usuários e login seguro retornando token JWT, com e-mail sem diferenciar maiúsculas/minúsculas.
-- **Recuperação de Senha:** Link de redefinição por e-mail, de uso único e válido por 1 hora; a troca de senha invalida os tokens de acesso antigos.
+- **Recuperação de Senha:** Link de redefinição por e-mail, de uso único e válido por 1 hora, enviado em segundo plano (a resposta não revela se o e-mail existe); a troca de senha invalida os tokens de acesso antigos.
 - **Perfil do Usuário:** Troca de nome, e-mail e senha, foto de perfil (Cloudinary) e exclusão do próprio cadastro com todos os dados.
-- **Proteção contra Força Bruta:** Limite de tentativas por IP e por e-mail no login, cadastro e redefinição de senha.
+- **Proteção contra Força Bruta:** Limite de tentativas por IP e por e-mail no login, cadastro, redefinição e confirmação de senha; senha errada vinda de outros IPs não tranca o login de quem já entrou daquele aparelho.
 - **Gestão de Contas:** Contas criadas pelo usuário (nome e cor); todo cadastro já nasce com a conta "Pessoal", e a última conta não pode ser excluída.
-- **Gestão de Cartões:** Gestão do dia de fechamento e de vencimento da fatura de cada cartão; compras no cartão (à vista ou parceladas) caem no vencimento da fatura certa, e cada cartão mostra o total da fatura atual.
-- **Controle de Transações:** Registro de receitas e despesas com filtro por conta e paginação opcional.
-- **Categorias:** 5 categorias fixas do sistema (Renda, Despesa, Alimentação, Moradia, Outro) + categorias de entrada e saída criadas por cada usuário, com ícone e cor.
-- **Importação e Exportação:** Importa movimentações de uma planilha CSV no modelo do sistema (prévia com erros por linha e coluna, tudo ou nada, parcelas viram recorrências) e exporta as movimentações no mesmo formato.
-- **Recorrências:** Compras parceladas e gastos/entradas fixas geram todas as parcelas de uma vez; qualquer dado pode ser editado, refazendo só as parcelas futuras ou todas.
+- **Transferências:** Terceiro tipo de movimentação, entre duas contas do usuário: muda o saldo de cada conta, mas não conta como entrada nem saída nos totais e gráficos.
+- **Gestão de Cartões:** Gestão do dia de fechamento e de vencimento da fatura de cada cartão; compras no cartão (à vista ou parceladas) caem no vencimento da fatura certa, e cada cartão mostra o total da fatura atual e o valor em atraso. Cartão com parcelas por vir ou assinatura ativa não pode ser excluído.
+- **Pagamento de Fatura:** Compra no cartão só sai do saldo quando a fatura é paga, escolhendo a conta de onde saiu o pagamento; fatura vencida sem pagamento aparece em atraso, e o pagamento pode ser desfeito.
+- **Controle de Transações:** Registro de receitas e despesas com filtros de conta, cartão e período, paginação opcional e totais por dia para o gráfico de tendência.
+- **Categorias:** 5 categorias fixas do sistema (Renda, Despesa, Alimentação, Moradia, Outro) + categorias de entrada e saída criadas por cada usuário, com ícone e cor, e subcategorias de um nível (Alimentação › Mercado).
+- **Orçamentos:** Limite mensal por categoria de saída, somando as subcategorias, com o gasto e o percentual do mês.
+- **Tags:** Etiquetas livres nas movimentações (#viagem, #reforma), criadas na hora e usadas como filtro.
+- **Importação e Exportação:** Importa movimentações de uma planilha CSV no modelo do sistema (prévia com erros por linha e coluna, tudo ou nada, parcelas viram recorrências) e exporta as movimentações no mesmo formato (transferências ficam de fora, porque não cabem no modelo).
+- **Recorrências:** Compras parceladas e gastos/entradas fixas geram todas as parcelas de uma vez; qualquer dado pode ser editado, e a edição e a exclusão valem para só uma parcela, para "esta e as próximas" ou para todas.
 - **Assinaturas:** Cobranças mensais ou anuais sem data de fim (no cartão, cada uma cai na fatura certa), lançadas até 12 meses à frente e completadas no login e por uma tarefa agendada; dá pra editar, cancelar (as cobranças passadas ficam) ou excluir com todas as cobranças.
-- **Resumo Financeiro:** Endpoint dedicado para entregar o balanço atualizado (saldo, total de entradas e saídas), sem contar parcelas futuras.
+- **Resumo Financeiro:** Endpoint dedicado para entregar o balanço atualizado (saldo, total de entradas e saídas), sem contar parcelas futuras nem compras de faturas ainda não pagas.
 
 ---
 
@@ -110,14 +114,19 @@ Todas as rotas (exceto autenticação) exigem o envio do header: `Authorization:
 | GET | `/api/cartoes` | Lista os cartões do usuário autenticado, com o total e o vencimento da fatura atual |
 | POST | `/api/cartoes` | Cria um cartão (nome, cores, `diaFechamento` e `diaVencimento`) |
 | PUT | `/api/cartoes/{id}` | Atualiza um cartão (mudar o ciclo move as compras futuras para a nova fatura) |
-| DELETE | `/api/cartoes/{id}` | Exclui um cartão (as transações dele continuam, sem cartão) |
+| DELETE | `/api/cartoes/{id}` | Exclui um cartão (as compras avulsas continuam, sem cartão; recusado com parcelas por vir ou assinatura ativa no cartão) |
+| GET | `/api/cartoes/pagamentos?inicio={data}&fim={data}&contaId={id}` | Pagamentos de fatura feitos no período, para o extrato da conta que pagou |
+| GET | `/api/cartoes/{id}/faturas` | Lista as faturas do cartão com total, situação (`ABERTA`, `FUTURA`, `FECHADA`, `ATRASADA`, `PAGA`, `SEM_VALOR`) e pagamento |
+| POST | `/api/cartoes/{id}/faturas/{vencimento}/pagamento` | Paga uma fatura fechada (`{ "contaId": 1, "dataPagamento": "AAAA-MM-DD" }`, data opcional) |
+| DELETE | `/api/cartoes/{id}/faturas/{vencimento}/pagamento` | Desfaz o pagamento da fatura |
 
 ### Transações
 | Método | Rota | Descrição |
 |---|---|---|
-| GET | `/api/transacoes?contaId={id}&pagina={n}&tamanho={n}` | Lista as transações (filtro por conta e paginação opcionais; paginado, o total vem no header `X-Total-Count`) |
-| GET | `/api/transacoes/resumo?contaId={id}` | Saldo, total de entradas e total de saídas até hoje (conta opcional) |
-| POST | `/api/transacoes` | Cria uma transação (com categoriaId de uma categoria do mesmo tipo; com cartão, a data informada é a da compra) |
+| GET | `/api/transacoes?contaId={id}&cartaoId={id}&tag={nome}&inicio={data}&fim={data}&pagina={n}&tamanho={n}` | Lista as transações (todos os filtros e a paginação são opcionais; com `contaId`, entram as transferências que chegam na conta; paginado, o total vem no header `X-Total-Count`) |
+| GET | `/api/transacoes/totais-por-dia?inicio={data}&fim={data}&contaId={id}` | Entradas e saídas somadas por dia no período (até 13 anos; conta opcional) |
+| GET | `/api/transacoes/resumo?contaId={id}` | Saldo, total de entradas e total de saídas: sem cartão, até hoje; no cartão, só as faturas pagas (conta opcional) |
+| POST | `/api/transacoes` | Cria uma transação: `ENTRADA` ou `SAIDA` com `categoriaId` do mesmo tipo (com cartão, a data informada é a da compra), ou `TRANSFERENCIA` com `contaDestinoId` e sem categoria nem cartão; `tags` opcional |
 | PUT | `/api/transacoes/{id}` | Atualiza uma transação |
 | DELETE | `/api/transacoes/{id}` | Exclui uma transação |
 
@@ -126,8 +135,8 @@ Todas as rotas (exceto autenticação) exigem o envio do header: `Authorization:
 |---|---|---|
 | GET | `/api/recorrencias` | Lista as recorrências, com as parcelas restantes |
 | POST | `/api/recorrencias` | Cria uma recorrência e gera todas as parcelas mensais |
-| PUT | `/api/recorrencias/{id}` | Edita qualquer dado; `alcance` `FUTURAS` (padrão, as parcelas até hoje não mudam) ou `TODAS` (refaz todas) |
-| DELETE | `/api/recorrencias/{id}` | Exclui a recorrência com todas as parcelas, inclusive as passadas |
+| PUT | `/api/recorrencias/{id}` | Edita qualquer dado; `alcance` `FUTURAS` (padrão, as parcelas até hoje não mudam), `TODAS` (refaz todas) ou `A_PARTIR_DA_PARCELA` com `parcelaInicial` |
+| DELETE | `/api/recorrencias/{id}?aPartirDaParcela={n}` | Exclui a recorrência com todas as parcelas, inclusive as passadas; com `aPartirDaParcela`, só dessa parcela em diante |
 
 ### Assinaturas
 | Método | Rota | Descrição |
@@ -143,9 +152,23 @@ Todas as rotas (exceto autenticação) exigem o envio do header: `Authorization:
 |---|---|---|
 | GET | `/api/categorias` | Categorias fixas do sistema + as personalizadas do usuário |
 | GET | `/api/categorias/opcoes` | Ícones e cores permitidos para uma categoria |
-| POST | `/api/categorias` | Cria uma categoria personalizada (nome, tipo, ícone e cor; até 50 por usuário) |
+| POST | `/api/categorias` | Cria uma categoria personalizada (nome, tipo, ícone e cor, e `categoriaPaiId` opcional para subcategoria; até 50 por usuário) |
 | PUT | `/api/categorias/{id}` | Edita nome, ícone e cor (o tipo não muda) |
-| DELETE | `/api/categorias/{id}` | Exclui a categoria e move as movimentações dela para "Outro" (saída) ou "Renda" (entrada) |
+| DELETE | `/api/categorias/{id}` | Exclui a categoria e move as movimentações dela para "Outro" (saída) ou "Renda" (entrada); as subcategorias passam ao primeiro nível e o orçamento dela é apagado |
+
+### Orçamentos
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/orcamentos?mes=AAAA-MM` | Orçamentos com o gasto do mês (padrão: mês atual), somando as subcategorias |
+| POST | `/api/orcamentos` | Cria o orçamento de uma categoria de saída (`categoriaId`, `valorLimite`; um por categoria) |
+| PUT | `/api/orcamentos/{id}` | Muda o limite |
+| DELETE | `/api/orcamentos/{id}` | Exclui o orçamento |
+
+### Tags
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/tags` | Tags do usuário, em ordem alfabética |
+| DELETE | `/api/tags/{id}` | Exclui a tag e tira ela de todas as movimentações |
 
 ### Planilhas
 | Método | Rota | Descrição |

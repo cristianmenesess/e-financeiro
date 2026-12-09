@@ -4,6 +4,7 @@ import com.efinanceiro.dominio.TipoTransacao;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 public record RespostaTransacao(
         Long id,
@@ -21,6 +22,9 @@ public record RespostaTransacao(
         Long recorrenciaId,
         Integer numeroParcela,
         Integer totalParcelas,
-        Long assinaturaId
+        Long assinaturaId,
+        Long contaDestinoId,
+        String nomeContaDestino,
+        List<String> tags
 ) {
 }

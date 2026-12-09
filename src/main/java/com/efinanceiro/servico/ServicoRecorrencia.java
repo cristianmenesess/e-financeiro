@@ -131,7 +131,8 @@ public class ServicoRecorrencia {
     /**
      * Edita qualquer dado de uma recorrência. Com alcance FUTURAS (padrão), as parcelas até hoje
      * ficam como estão e as seguintes são refeitas com os dados novos, continuando a numeração;
-     * com TODAS, todas as parcelas são refeitas. O total de parcelas não pode ficar menor que as
+     * com TODAS, todas as parcelas são refeitas; com A_PARTIR_DA_PARCELA, as anteriores à parcela
+     * informada ficam e dela em diante são refeitas. O total de parcelas não pode ficar menor que as
      * parcelas mantidas.
      *
      * @param emailUsuario E-mail do usuário autenticado
@@ -150,15 +151,13 @@ public class ServicoRecorrencia {
             throw new DadosInvalidosException("A categoria não é do mesmo tipo da movimentação");
         }
 
-        LocalDate hoje = LocalDate.now(relogio);
+        // Mantidas = parcelas cujo vencimento pelo cronograma atual já chegou. Decidir pela data de
+        // cada parcela falhava quando o usuário tinha mudado a data de uma delas na mão
+        int ultimaMantida = ultimaParcelaMantida(recorrencia, requisicao);
         List<Transacao> parcelas = repositorioTransacao.findByRecorrenciaId(recorrencia.getId());
-        List<Transacao> refeitas = requisicao.alcance() == AlcanceEdicao.TODAS ? parcelas
-                : parcelas.stream().filter(parcela -> parcela.getDataTransacao().isAfter(hoje)).toList();
-
-        int ultimaMantida = parcelas.stream()
-                .filter(parcela -> !refeitas.contains(parcela))
-                .mapToInt(parcela -> parcela.getNumeroParcela() != null ? parcela.getNumeroParcela() : 0)
-                .max().orElse(0);
+        List<Transacao> refeitas = parcelas.stream()
+                .filter(parcela -> parcela.getNumeroParcela() == null || parcela.getNumeroParcela() > ultimaMantida)
+                .toList();
 
         if (requisicao.totalParcelas() < ultimaMantida) {
             throw new DadosInvalidosException("Já passaram " + ultimaMantida + " parcelas; o total não pode ser menor que isso");
@@ -182,6 +181,51 @@ public class ServicoRecorrencia {
         gerarParcelas(recorrencia, ultimaMantida + 1);
 
         return paraResposta(recorrencia, contarParcelasRestantes(recorrencia));
+    }
+
+    // TODAS refaz tudo; A_PARTIR_DA_PARCELA mantém as anteriores à informada; FUTURAS (padrão) mantém as já ocorridas
+    private int ultimaParcelaMantida(Recorrencia recorrencia, RequisicaoRecorrencia requisicao) {
+        AlcanceEdicao alcance = requisicao.alcance() != null ? requisicao.alcance() : AlcanceEdicao.FUTURAS;
+
+        return switch (alcance) {
+            case TODAS -> 0;
+            case A_PARTIR_DA_PARCELA -> validarParcela(recorrencia, requisicao.parcelaInicial()) - 1;
+            case FUTURAS -> ultimaParcelaOcorrida(recorrencia);
+        };
+    }
+
+    private int validarParcela(Recorrencia recorrencia, Integer parcela) {
+        if (parcela == null) {
+            throw new DadosInvalidosException("Informe a partir de qual parcela");
+        }
+
+        if (parcela > recorrencia.getTotalParcelas()) {
+            throw new DadosInvalidosException("A recorrência tem só " + recorrencia.getTotalParcelas() + " parcelas");
+        }
+
+        return parcela;
+    }
+
+    // Última parcela cujo vencimento pelo cronograma (data de início + cartão) é hoje ou antes; 0 se nenhuma
+    private int ultimaParcelaOcorrida(Recorrencia recorrencia) {
+        LocalDate hoje = LocalDate.now(relogio);
+        int ultima = 0;
+
+        for (int numero = 1; numero <= recorrencia.getTotalParcelas(); numero++) {
+            if (dataDaParcela(recorrencia, numero).isAfter(hoje)) {
+                break;
+            }
+
+            ultima = numero;
+        }
+
+        return ultima;
+    }
+
+    private LocalDate dataDaParcela(Recorrencia recorrencia, int numero) {
+        return recorrencia.getCartao() != null
+                ? CalculadoraFatura.vencimentoDaParcela(recorrencia.getCartao(), recorrencia.getDataInicio(), numero)
+                : recorrencia.getDataInicio().plusMonths(numero - 1L);
     }
 
     // Gera as parcelas da recorrência a partir do número informado até o total
@@ -213,13 +257,26 @@ public class ServicoRecorrencia {
     }
 
     /**
-     * Exclui uma recorrência junto com todas as parcelas geradas por ela, passadas e futuras.
+     * Exclui uma recorrência junto com todas as parcelas geradas por ela, passadas e futuras. Com
+     * uma parcela informada (maior que 1), apaga só dela em diante e a recorrência passa a ter as
+     * parcelas anteriores como total.
      *
      * @param emailUsuario E-mail do usuário autenticado
      * @param id Id da recorrência
+     * @param aPartirDaParcela Primeira parcela apagada, ou nulo pra apagar tudo
      */
-    public void excluirRecorrencia(String emailUsuario, Long id) {
+    public void excluirRecorrencia(String emailUsuario, Long id, Integer aPartirDaParcela) {
         Recorrencia recorrencia = buscarRecorrenciaDoUsuario(emailUsuario, id);
+
+        // "Esta e as próximas": apaga da parcela em diante e a recorrência passa a terminar antes dela
+        if (aPartirDaParcela != null && aPartirDaParcela > 1) {
+            int parcela = validarParcela(recorrencia, aPartirDaParcela);
+
+            repositorioTransacao.apagarParcelasAPartirDe(recorrencia.getId(), parcela);
+            recorrencia.setTotalParcelas(parcela - 1);
+            repositorioRecorrencia.save(recorrencia);
+            return;
+        }
 
         repositorioTransacao.deleteByRecorrenciaId(recorrencia.getId());
         repositorioRecorrencia.delete(recorrencia);

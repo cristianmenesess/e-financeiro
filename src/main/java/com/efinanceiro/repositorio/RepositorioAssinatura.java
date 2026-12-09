@@ -56,6 +56,15 @@ public interface RepositorioAssinatura extends JpaRepository<Assinatura, Long> {
      *
      * @param contaId Id da conta
      */
+    /**
+     * Verifica se o cartão é usado por alguma assinatura ativa — usado pra impedir a exclusão do
+     * cartão enquanto ela ainda cobra nele.
+     *
+     * @param cartaoId Id do cartão
+     * @return true se houver assinatura ativa no cartão
+     */
+    boolean existsByCartaoIdAndCanceladaEmIsNull(Long cartaoId);
+
     @Modifying(flushAutomatically = true)
     @Query("delete from Assinatura a where a.conta.id = :contaId")
     void deleteByContaId(@Param("contaId") Long contaId);

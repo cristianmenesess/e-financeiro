@@ -94,6 +94,10 @@ public class ServicoCategoria {
             throw new RegraDeNegocioException("Limite de " + LIMITE_PERSONALIZADAS + " categorias personalizadas atingido");
         }
 
+        if (requisicao.tipo() == TipoTransacao.TRANSFERENCIA) {
+            throw new DadosInvalidosException("A categoria deve ser de entrada ou de saída");
+        }
+
         String nome = requisicao.nome().trim();
         validarIconeETom(requisicao.icone(), requisicao.tom());
         validarNomeLivre(nome, usuario.getId(), 0L);
@@ -102,6 +106,7 @@ public class ServicoCategoria {
         categoria.setUsuario(usuario);
         categoria.setNome(nome);
         categoria.setTipo(requisicao.tipo());
+        categoria.setCategoriaPai(resolverCategoriaPai(requisicao.categoriaPaiId(), categoria, usuario.getId()));
         categoria.setIcone(requisicao.icone());
         categoria.setTom(requisicao.tom());
 
@@ -128,6 +133,7 @@ public class ServicoCategoria {
         categoria.setNome(nome);
         categoria.setIcone(requisicao.icone());
         categoria.setTom(requisicao.tom());
+        categoria.setCategoriaPai(resolverCategoriaPai(requisicao.categoriaPaiId(), categoria, usuario.getId()));
 
         repositorioCategoria.save(categoria);
         return paraResposta(categoria);
@@ -135,7 +141,8 @@ public class ServicoCategoria {
 
     /**
      * Exclui uma categoria personalizada do usuário. As transações e recorrências dela passam pra
-     * categoria fixa genérica do mesmo tipo (Outro pra saída, Renda pra entrada) — nada se perde.
+     * categoria fixa genérica do mesmo tipo (Outro pra saída, Renda pra entrada) — nada se perde. As
+     * subcategorias dela passam pro primeiro nível, e o orçamento dela é apagado (FKs no banco).
      *
      * @param emailUsuario E-mail do usuário autenticado
      * @param id Id da categoria
@@ -162,6 +169,34 @@ public class ServicoCategoria {
                 .orElseThrow(() -> new RecursoNaoEncontradoException("Categoria não encontrada"));
     }
 
+    // Mãe tem que ser visível ao usuário, do mesmo tipo e de primeiro nível; quem tem filhas não vira filha
+    private Categoria resolverCategoriaPai(Long categoriaPaiId, Categoria categoria, Long usuarioId) {
+        if (categoriaPaiId == null) {
+            return null;
+        }
+
+        Categoria pai = repositorioCategoria.buscarVisivelAoUsuario(categoriaPaiId, usuarioId)
+                .orElseThrow(() -> new RecursoNaoEncontradoException("Categoria mãe não encontrada"));
+
+        if (pai.getId().equals(categoria.getId())) {
+            throw new DadosInvalidosException("A categoria não pode ser mãe dela mesma");
+        }
+
+        if (pai.getTipo() != categoria.getTipo()) {
+            throw new DadosInvalidosException("A categoria mãe precisa ser do mesmo tipo (entrada ou saída)");
+        }
+
+        if (pai.getCategoriaPai() != null) {
+            throw new DadosInvalidosException("Subcategoria não pode ter subcategoria: escolha uma categoria de primeiro nível");
+        }
+
+        if (categoria.getId() != null && repositorioCategoria.existsByCategoriaPaiId(categoria.getId())) {
+            throw new DadosInvalidosException("Esta categoria tem subcategorias e por isso não pode virar subcategoria");
+        }
+
+        return pai;
+    }
+
     private void validarIconeETom(String icone, String tom) {
         if (!OpcoesCategoria.ICONES.contains(icone)) {
             throw new DadosInvalidosException("Ícone inválido");
@@ -179,7 +214,9 @@ public class ServicoCategoria {
     }
 
     private RespostaCategoria paraResposta(Categoria categoria) {
+        Categoria pai = categoria.getCategoriaPai();
+
         return new RespostaCategoria(categoria.getId(), categoria.getNome(), categoria.getTipo(),
-                categoria.getIcone(), categoria.getTom(), categoria.isFixa());
+                categoria.getIcone(), categoria.getTom(), categoria.isFixa(), pai != null ? pai.getId() : null);
     }
 }

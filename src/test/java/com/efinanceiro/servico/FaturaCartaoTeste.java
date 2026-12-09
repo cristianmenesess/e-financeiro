@@ -77,7 +77,7 @@ class FaturaCartaoTeste extends TesteIntegracao {
     }
 
     @Test
-    void compraNoCartaoCaiNoVencimentoDaFaturaESoContaNoSaldoQuandoVence() throws Exception {
+    void compraNoCartaoCaiNoVencimentoDaFaturaENaoContaNoSaldoAntesDeAFaturaSerPaga() throws Exception {
         String token = cadastrarUsuario();
         Long contaId = idContaPadrao(token);
         Long cartaoId = criarCartao(token, "Nubank", 3, 10);

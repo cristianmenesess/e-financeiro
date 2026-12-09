@@ -105,6 +105,10 @@ public class ServicoAssinatura {
             throw new RegraDeNegocioException("Assinatura cancelada não pode ser editada");
         }
 
+        if (requisicao.alcance() == AlcanceEdicao.A_PARTIR_DA_PARCELA) {
+            throw new DadosInvalidosException("Assinatura não tem parcelas: use FUTURAS ou TODAS");
+        }
+
         LocalDate hoje = LocalDate.now(relogio);
 
         if (requisicao.alcance() == AlcanceEdicao.TODAS) {

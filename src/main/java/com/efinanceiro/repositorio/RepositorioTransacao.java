@@ -4,21 +4,38 @@ import com.efinanceiro.dominio.Categoria;
 import com.efinanceiro.dominio.TipoTransacao;
 import com.efinanceiro.dominio.Transacao;
 import com.efinanceiro.repositorio.projecao.GastoPorCartao;
+import com.efinanceiro.repositorio.projecao.GastoPorCategoria;
 import com.efinanceiro.repositorio.projecao.ParcelasPorRecorrencia;
+import com.efinanceiro.repositorio.projecao.TotalPorDia;
 import com.efinanceiro.repositorio.projecao.TotalPorTipo;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
-public interface RepositorioTransacao extends JpaRepository<Transacao, Long> {
+public interface RepositorioTransacao extends JpaRepository<Transacao, Long>, JpaSpecificationExecutor<Transacao> {
+
+    /**
+     * Lista as transações que atendem ao filtro (usuário, conta, cartão, período), já trazendo
+     * conta, cartão, recorrência e categoria na mesma consulta.
+     *
+     * @param filtro Filtro montado com Specification
+     * @param paginacao Página, tamanho e ordenação (ou sem paginação, só a ordenação)
+     * @return Página de transações
+     */
+    @Override
+    @EntityGraph(attributePaths = {"conta", "contaDestino", "cartao", "recorrencia", "categoria"})
+    Page<Transacao> findAll(Specification<Transacao> filtro, Pageable paginacao);
 
     /**
      * Lista as transações de um usuário, já trazendo conta, cartão e recorrência na mesma consulta
@@ -60,45 +77,52 @@ public interface RepositorioTransacao extends JpaRepository<Transacao, Long> {
     List<Transacao> findByCartaoIdAndDataTransacaoGreaterThan(Long cartaoId, LocalDate data);
 
     /**
-     * Lista as transações de um usuário filtradas por conta — mesma finalidade da variante acima.
+     * Verifica se o cartão ainda tem parcelas de recorrência por vir — usado pra impedir a exclusão
+     * de um cartão com compra parcelada em andamento.
      *
-     * @param usuarioId Id do usuário dono das transações
-     * @param contaId Id da conta para filtrar
-     * @param paginacao Página, tamanho e ordenação
-     * @return Página de transações da conta
+     * @param cartaoId Id do cartão
+     * @param data Data de referência (normalmente hoje)
+     * @return true se houver parcela de recorrência no cartão depois da data
      */
-    @EntityGraph(attributePaths = {"conta", "cartao", "recorrencia", "categoria"})
-    Page<Transacao> findByUsuarioIdAndContaId(Long usuarioId, Long contaId, Pageable paginacao);
+    boolean existsByCartaoIdAndRecorrenciaIsNotNullAndDataTransacaoGreaterThan(Long cartaoId, LocalDate data);
 
     /**
-     * Soma entradas e saídas já ocorridas (até a data informada) de um usuário, direto no banco —
-     * usado no saldo, que não deve contar parcelas futuras de recorrências.
+     * Soma entradas e saídas que já descontam do saldo de um usuário, direto no banco: sem cartão,
+     * as que já ocorreram (até a data informada — parcelas futuras de recorrências ainda não contam);
+     * no cartão, as da fatura já paga, em qualquer data.
      *
      * @param usuarioId Id do usuário dono das transações
-     * @param data Data de referência (normalmente hoje) — inclui transações com data <= essa
+     * @param data Data de referência (normalmente hoje) — inclui transações sem cartão com data <= essa
      * @return Um total por tipo que tiver transações (tipo sem transação não aparece)
      */
     @Query("""
             select new com.efinanceiro.repositorio.projecao.TotalPorTipo(t.tipo, sum(t.valor))
             from Transacao t
-            where t.usuario.id = :usuarioId and t.dataTransacao <= :data
+            where t.usuario.id = :usuarioId
+              and ((t.cartao is null and t.dataTransacao <= :data)
+                or exists (select f.id from FaturaPaga f where f.cartao = t.cartao and f.vencimento = t.dataTransacao))
             group by t.tipo
             """)
     List<TotalPorTipo> somarPorTipoAte(@Param("usuarioId") Long usuarioId, @Param("data") LocalDate data);
 
     /**
-     * Soma entradas e saídas já ocorridas de um usuário numa conta — mesma finalidade da variante
-     * acima, para quando o saldo é filtrado por conta.
+     * Soma entradas e saídas que já descontam do saldo de uma conta — mesma regra da variante acima.
+     * Compra no cartão desconta da conta de onde a fatura foi paga (ou da própria conta da compra,
+     * nas faturas pagas antes de existir o pagamento, que não guardam a conta).
      *
      * @param usuarioId Id do usuário dono das transações
      * @param contaId Id da conta para filtrar
-     * @param data Data de referência (normalmente hoje) — inclui transações com data <= essa
+     * @param data Data de referência (normalmente hoje) — inclui transações sem cartão com data <= essa
      * @return Um total por tipo que tiver transações na conta
      */
     @Query("""
             select new com.efinanceiro.repositorio.projecao.TotalPorTipo(t.tipo, sum(t.valor))
             from Transacao t
-            where t.usuario.id = :usuarioId and t.conta.id = :contaId and t.dataTransacao <= :data
+            where t.usuario.id = :usuarioId
+              and ((t.cartao is null and t.conta.id = :contaId and t.dataTransacao <= :data)
+                or exists (select f.id from FaturaPaga f left join f.conta c
+                           where f.cartao = t.cartao and f.vencimento = t.dataTransacao
+                             and coalesce(c.id, t.conta.id) = :contaId))
             group by t.tipo
             """)
     List<TotalPorTipo> somarPorTipoNaContaAte(@Param("usuarioId") Long usuarioId,
@@ -137,14 +161,142 @@ public interface RepositorioTransacao extends JpaRepository<Transacao, Long> {
                                             @Param("fim") LocalDate fim);
 
     /**
-     * Apaga todas as transações vinculadas a uma conta, num único DELETE — usado ao excluir a conta
+     * Soma, por cartão e vencimento, as faturas de um usuário que venceram antes da data e não foram
+     * pagas (saídas menos estornos) — usado pra mostrar o valor em atraso de cada cartão.
+     *
+     * @param usuarioId Id do usuário dono dos cartões
+     * @param data Data de referência (normalmente hoje) — considera vencimentos antes dela
+     * @return Um total por cartão e vencimento não pago
+     */
+    @Query("""
+            select new com.efinanceiro.repositorio.projecao.GastoPorCartao(t.cartao.id, t.dataTransacao,
+                sum(case when t.tipo = com.efinanceiro.dominio.TipoTransacao.SAIDA then t.valor else -t.valor end))
+            from Transacao t
+            where t.usuario.id = :usuarioId and t.cartao is not null and t.dataTransacao < :data
+              and not exists (select f.id from FaturaPaga f where f.cartao = t.cartao and f.vencimento = t.dataTransacao)
+            group by t.cartao.id, t.dataTransacao
+            """)
+    List<GastoPorCartao> somarFaturasNaoPagasAntesDe(@Param("usuarioId") Long usuarioId, @Param("data") LocalDate data);
+
+    /**
+     * Soma as transações de um cartão por vencimento e tipo — cada vencimento é uma fatura.
+     *
+     * @param cartaoId Id do cartão
+     * @return Um total por vencimento e tipo
+     */
+    @Query("""
+            select new com.efinanceiro.repositorio.projecao.TotalPorDia(t.dataTransacao, t.tipo, sum(t.valor))
+            from Transacao t
+            where t.cartao.id = :cartaoId
+            group by t.dataTransacao, t.tipo
+            """)
+    List<TotalPorDia> somarPorVencimentoDoCartao(@Param("cartaoId") Long cartaoId);
+
+    /**
+     * Soma entradas e saídas de um usuário por dia num intervalo — usado no gráfico de tendência,
+     * que agrupa por dia, mês ou ano sem precisar de todas as transações no front.
+     *
+     * @param usuarioId Id do usuário dono das transações
+     * @param inicio Data inicial (inclusive)
+     * @param fim Data final (inclusive)
+     * @return Um total por dia e tipo que tiver transações no intervalo
+     */
+    @Query("""
+            select new com.efinanceiro.repositorio.projecao.TotalPorDia(t.dataTransacao, t.tipo, sum(t.valor))
+            from Transacao t
+            where t.usuario.id = :usuarioId and t.dataTransacao between :inicio and :fim
+              and t.tipo <> com.efinanceiro.dominio.TipoTransacao.TRANSFERENCIA
+            group by t.dataTransacao, t.tipo
+            """)
+    List<TotalPorDia> somarPorDia(@Param("usuarioId") Long usuarioId,
+                                  @Param("inicio") LocalDate inicio,
+                                  @Param("fim") LocalDate fim);
+
+    /**
+     * Soma entradas e saídas de um usuário por dia numa conta — mesma finalidade da variante acima,
+     * para quando o dashboard está filtrado por conta.
+     *
+     * @param usuarioId Id do usuário dono das transações
+     * @param contaId Id da conta para filtrar
+     * @param inicio Data inicial (inclusive)
+     * @param fim Data final (inclusive)
+     * @return Um total por dia e tipo que tiver transações na conta no intervalo
+     */
+    @Query("""
+            select new com.efinanceiro.repositorio.projecao.TotalPorDia(t.dataTransacao, t.tipo, sum(t.valor))
+            from Transacao t
+            where t.usuario.id = :usuarioId and t.conta.id = :contaId and t.dataTransacao between :inicio and :fim
+              and t.tipo <> com.efinanceiro.dominio.TipoTransacao.TRANSFERENCIA
+            group by t.dataTransacao, t.tipo
+            """)
+    List<TotalPorDia> somarPorDiaNaConta(@Param("usuarioId") Long usuarioId,
+                                         @Param("contaId") Long contaId,
+                                         @Param("inicio") LocalDate inicio,
+                                         @Param("fim") LocalDate fim);
+
+    /**
+     * Apaga todas as transações vinculadas a uma conta (inclusive transferências que chegam nela), num único DELETE — usado ao excluir a conta
      * em cascata (o delete derivado do Spring Data carregaria e apagaria uma transação por vez).
      *
      * @param contaId Id da conta cujas transações serão apagadas
      */
     @Modifying(flushAutomatically = true)
-    @Query("delete from Transacao t where t.conta.id = :contaId")
+    @Query("delete from Transacao t where t.conta.id = :contaId or t.contaDestino.id = :contaId")
     void deleteByContaId(@Param("contaId") Long contaId);
+
+    /**
+     * Soma as saídas de um usuário por categoria num período (pela data da transação; no cartão, o
+     * vencimento da fatura) — usado nos orçamentos, que somam também as subcategorias.
+     *
+     * @param usuarioId Id do usuário
+     * @param inicio Data inicial (inclusive)
+     * @param fim Data final (inclusive)
+     * @return Um total por categoria que teve saída no período
+     */
+    @Query("""
+            select new com.efinanceiro.repositorio.projecao.GastoPorCategoria(c.id, p.id, sum(t.valor))
+            from Transacao t join t.categoria c left join c.categoriaPai p
+            where t.usuario.id = :usuarioId and t.tipo = com.efinanceiro.dominio.TipoTransacao.SAIDA
+              and t.dataTransacao between :inicio and :fim
+            group by c.id, p.id
+            """)
+    List<GastoPorCategoria> somarSaidasPorCategoria(@Param("usuarioId") Long usuarioId,
+                                                    @Param("inicio") LocalDate inicio,
+                                                    @Param("fim") LocalDate fim);
+
+    /**
+     * Soma as transferências que chegaram numa conta até a data — entram no saldo dela.
+     *
+     * @param usuarioId Id do usuário
+     * @param contaId Conta de destino
+     * @param data Data de referência (normalmente hoje), inclusive
+     * @return Total recebido (zero se não houver)
+     */
+    @Query("""
+            select coalesce(sum(t.valor), 0) from Transacao t
+            where t.usuario.id = :usuarioId and t.tipo = com.efinanceiro.dominio.TipoTransacao.TRANSFERENCIA
+              and t.contaDestino.id = :contaId and t.dataTransacao <= :data
+            """)
+    BigDecimal somarTransferenciasRecebidasAte(@Param("usuarioId") Long usuarioId,
+                                               @Param("contaId") Long contaId,
+                                               @Param("data") LocalDate data);
+
+    /**
+     * Soma as transferências que saíram de uma conta até a data — saem do saldo dela.
+     *
+     * @param usuarioId Id do usuário
+     * @param contaId Conta de origem
+     * @param data Data de referência (normalmente hoje), inclusive
+     * @return Total enviado (zero se não houver)
+     */
+    @Query("""
+            select coalesce(sum(t.valor), 0) from Transacao t
+            where t.usuario.id = :usuarioId and t.tipo = com.efinanceiro.dominio.TipoTransacao.TRANSFERENCIA
+              and t.conta.id = :contaId and t.dataTransacao <= :data
+            """)
+    BigDecimal somarTransferenciasEnviadasAte(@Param("usuarioId") Long usuarioId,
+                                              @Param("contaId") Long contaId,
+                                              @Param("data") LocalDate data);
 
     /**
      * Conta quantas transações de uma recorrência ainda estão no futuro (depois da data
@@ -211,6 +363,16 @@ public interface RepositorioTransacao extends JpaRepository<Transacao, Long> {
     @Modifying(flushAutomatically = true)
     @Query("delete from Transacao t where t.recorrencia.id = :recorrenciaId")
     void deleteByRecorrenciaId(@Param("recorrenciaId") Long recorrenciaId);
+
+    /**
+     * Apaga as parcelas de uma recorrência da informada em diante — "excluir esta e as próximas".
+     *
+     * @param recorrenciaId Id da recorrência
+     * @param numeroParcela Primeira parcela apagada
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("delete from Transacao t where t.recorrencia.id = :recorrenciaId and t.numeroParcela >= :numeroParcela")
+    void apagarParcelasAPartirDe(@Param("recorrenciaId") Long recorrenciaId, @Param("numeroParcela") int numeroParcela);
 
     /**
      * Apaga todas as transações de um usuário, num único DELETE — usado na exclusão do cadastro.

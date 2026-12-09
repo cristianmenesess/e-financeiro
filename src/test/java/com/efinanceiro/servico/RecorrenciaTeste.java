@@ -206,4 +206,43 @@ class RecorrenciaTeste extends TesteIntegracao {
         assertThat((List<Integer>) JsonPath.read(lista, "$[*].numeroParcela")).containsExactly(5, 4, 3, 2, 1);
         assertThat((List<Number>) JsonPath.read(lista, "$[*].valor")).extracting(Number::doubleValue).containsExactly(70.0, 70.0, 50.0, 50.0, 50.0);
     }
+
+    @Test
+    void editarSoAsFuturasSeguePeloCronogramaMesmoComParcelaQueTeveADataMudada() throws Exception {
+        String token = cadastrarUsuario();
+        Long contaId = idContaPadrao(token);
+
+        String resposta = mockMvc.perform(comToken(post("/api/recorrencias"), token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"descricao": "Curso", "valor": 50, "tipo": "SAIDA", "categoriaId": 5,
+                                 "contaId": %d, "totalParcelas": 5, "dataInicio": "2026-01-15"}
+                                """.formatted(contaId)))
+                .andReturn().getResponse().getContentAsString();
+        Long recorrenciaId = ((Number) JsonPath.read(resposta, "$.id")).longValue();
+
+        // Parcela 4 (15/04) puxada na mão pra antes de hoje: pela data, ela parecia "já ocorrida"
+        String lista = mockMvc.perform(comToken(get("/api/transacoes"), token)).andReturn().getResponse().getContentAsString();
+        Number quartaParcela = ((List<Number>) JsonPath.read(lista, "$[?(@.numeroParcela == 4)].id")).get(0);
+
+        mockMvc.perform(comToken(put("/api/transacoes/" + quartaParcela), token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"descricao": "Curso", "valor": 50, "tipo": "SAIDA", "contaId": %d, "categoriaId": 5,
+                                 "dataTransacao": "2026-03-01"}
+                                """.formatted(contaId)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(comToken(put("/api/recorrencias/" + recorrenciaId), token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(edicao(contaId, "70.00", 5, "2026-01-15", "FUTURAS")))
+                .andExpect(status().isOk());
+
+        lista = mockMvc.perform(comToken(get("/api/transacoes"), token)).andReturn().getResponse().getContentAsString();
+
+        assertThat((List<String>) JsonPath.read(lista, "$[*].dataTransacao"))
+                .containsExactly("2026-05-15", "2026-04-15", "2026-03-15", "2026-02-15", "2026-01-15");
+        assertThat((List<Integer>) JsonPath.read(lista, "$[*].numeroParcela")).containsExactly(5, 4, 3, 2, 1);
+        assertThat((List<Number>) JsonPath.read(lista, "$[*].valor")).extracting(Number::doubleValue).containsExactly(70.0, 70.0, 50.0, 50.0, 50.0);
+    }
 }

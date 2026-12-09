@@ -11,6 +11,7 @@ public record RespostaCartao(
         Integer diaFechamento,
         Integer diaVencimento,
         BigDecimal faturaAtual,
-        LocalDate vencimentoFaturaAtual
+        LocalDate vencimentoFaturaAtual,
+        BigDecimal valorEmAtraso
 ) {
 }

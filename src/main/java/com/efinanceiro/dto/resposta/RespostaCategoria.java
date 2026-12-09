@@ -8,6 +8,7 @@ public record RespostaCategoria(
         TipoTransacao tipo,
         String icone,
         String tom,
-        boolean fixa
+        boolean fixa,
+        Long categoriaPaiId
 ) {
 }
